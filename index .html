@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>論理表現Ⅲ 小テスト 究極AI自動採点システム</title>
+    
+    <!-- PDF.js ライブラリ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+    </script>
+    <!-- jsPDF ライブラリ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- OpenCV.js ライブラリ (画像認識・四隅自動アライメント用) -->
+    <script async src="https://docs.opencv.org/4.8.0/opencv.js" type="text/javascript"></script>
+
+    <style>
+        :root {
+            --primary: #4F46E5;
+            --bg: #f3f4f6;
+            --panel: #ffffff;
+            --text: #1f2937;
+            --border: #e5e7eb;
+            --success: #10b981;
+        }
+        body {
+            font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+        
+        #loadingOverlay {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(255, 255, 255, 0.95);
+            z-index: 9999; display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+        }
+        .spinner {
+            width: 50px; height: 50px; border: 5px solid #e5e7eb;
+            border-top-color: var(--primary); border-radius: 50%;
+            animation: spin 1s linear infinite; margin-bottom: 20px;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        .header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 20px; padding-bottom: 10px; border-bottom: 2px solid var(--border);
+        }
+        .header h1 { margin: 0; font-size: 1.5rem; color: var(--primary); }
+        .main-container { display: flex; gap: 20px; flex: 1; min-height: 0; }
+        .panel {
+            background: var(--panel); border-radius: 8px; padding: 20px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column;
+        }
+        .left-panel { width: 400px; flex-shrink: 0; overflow-y: auto; }
+        .right-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .canvas-container {
+            flex: 1; overflow: auto; position: relative; background: #e5e7eb;
+            border: 1px solid var(--border); border-radius: 4px; cursor: crosshair;
+        }
+        canvas { display: block; transform-origin: top left; }
+        h2 { font-size: 1.1rem; margin-top: 0; margin-bottom: 15px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+        
+        .form-group { margin-bottom: 15px; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 0.9rem; }
+        input[type="file"], input[type="text"] {
+            width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 4px; box-sizing: border-box;
+        }
+        textarea {
+            width: 100%; height: 100px; padding: 8px; border: 1px solid var(--border); border-radius: 4px;
+            box-sizing: border-box; font-family: monospace; font-size: 0.9rem; resize: vertical;
+        }
+        .help-text { font-size: 0.8rem; color: #6b7280; margin-top: 4px; line-height: 1.4; }
+        
+        button {
+            background-color: var(--primary); color: white; border: none; padding: 10px 15px;
+            border-radius: 4px; cursor: pointer; font-weight: bold; transition: background 0.2s;
+            width: 100%; margin-bottom: 10px;
+        }
+        button:hover { background-color: #4338ca; }
+        button:disabled { background-color: #9ca3af; cursor: not-allowed; }
+        button.success { background-color: var(--success); }
+        button.success:hover { background-color: #059669; }
+        button.danger { background-color: #ef4444; }
+        button.danger:hover { background-color: #dc2626; }
+
+        .calibration-controls { background: #f8fafc; padding: 10px; border-radius: 4px; border: 1px solid var(--border); margin-bottom: 15px; }
+        .calib-row { display: flex; align-items: center; margin-bottom: 2px; gap: 6px; }
+        .calib-row label { margin: 0; width: 90px; font-size: 0.75rem; text-align: right; }
+        .calib-row input[type="range"] { flex: 1; }
+        
+        .results-box { margin-top: 20px; padding: 15px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; }
+        .score-display { font-size: 1.5rem; font-weight: bold; color: #1e3a8a; text-align: center; margin-bottom: 10px; }
+        
+        table.result-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }
+        table.result-table th, table.result-table td { border: 1px solid var(--border); padding: 4px; text-align: center; }
+        table.result-table th { background: #f3f4f6; }
+        .correct { color: var(--success); font-weight: bold; }
+        .incorrect { color: #ef4444; font-weight: bold; }
+        .error-row { background-color: #fef2f2; color: #ef4444; }
+
+        .ai-toggle-box {
+            background: #ecfdf5; border: 2px solid var(--success); padding: 10px; border-radius: 6px; margin-bottom: 15px;
+        }
+        .ai-toggle-box label { display: flex; align-items: center; cursor: pointer; color: #065f46; font-size: 1rem; margin:0; font-weight:bold;}
+        .ai-toggle-box input { width: 18px; height: 18px; margin-right: 10px; cursor: pointer; }
+        #aiStatusBadge { display: inline-block; padding: 6px 10px; border-radius: 4px; font-weight: bold; font-size: 0.85rem; margin-top: 8px;}
+    </style>
+</head>
+<body>
+
+<div id="loadingOverlay">
+    <div class="spinner"></div>
+    <h2 style="color:var(--primary);">AIエンジンを起動中...</h2>
+    <p style="color:#6b7280; font-weight:bold;">OpenCV.js を読み込んでいます（初回のみ数秒かかります）</p>
+</div>
+
+<div class="header">
+    <h1>論理表現Ⅲ 究極AI自動採点システム</h1>
+    <div style="font-size: 0.9rem; color: #6b7280;">※PDF処理・AIエンジン起動時のみネット接続が必要</div>
+</div>
+
+<div class="main-container">
+    <div class="panel left-panel">
+        
+        <div class="ai-toggle-box">
+            <label><input type="checkbox" id="useAutoAlign" checked> 🤖 四隅シンボルで完全自動補正</label>
+            <div class="help-text">四隅の黒い四角をAIが検知し、スキャンの傾きや縮みを自動で真っ直ぐなA4サイズに補正します。</div>
+            <div id="aiStatusBadge" style="display:none;"></div>
+        </div>
+
+        <h2>1. 正答データの入力</h2>
+        <div class="form-group">
+            <textarea id="answerKeyInput" placeholder="例:&#10;3&#10;3&#10;..."></textarea>
+            <div class="help-text">全80行。大問1(35行) → 大問2(40行) → 大問3(5行)</div>
+        </div>
+
+        <h2>2. 解答用紙の読み込み</h2>
+        <div class="form-group">
+            <input type="file" id="imageInput" accept="image/*, application/pdf" multiple>
+        </div>
+
+        <div class="calibration-controls" id="calibrationControls" style="display: none;">
+            <div style="font-weight:bold; font-size:1.1rem; border-bottom:2px solid #ef4444; color:#ef4444; padding-bottom:5px;">◆ 読取感度の調整</div>
+            <div class="calib-row" style="margin-top:10px;">
+                <label style="font-size:0.9rem;">読取感度</label>
+                <!-- 枠なしマーク用に最適化 -->
+                <input type="range" id="threshold" min="100" max="230" value="180" style="height:20px;">
+            </div>
+
+            <div id="manualSlidersArea">
+                <div style="margin-top:15px; font-weight:bold; font-size:1.1rem; border-bottom:2px solid #3b82f6; color:#3b82f6; padding-bottom:5px;">◆ 手動ズレ修正 (AI失敗時用)</div>
+                <div class="help-text" style="color:#ef4444; font-weight:bold; margin-bottom: 5px;">※AI補正が成功している場合は、スライダーを動かす必要はありません。</div>
+                
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc;">【全体サイズ・縦間隔補正】</div>
+                <div class="calib-row"><label>幅縮尺</label><input type="range" id="calibW" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>高さ縮尺</label><input type="range" id="calibH" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">縦行間隔(ピッチ)</label><input type="range" id="calibPitchY" min="-500" max="500" value="0"></div>
+
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc; color:#1d4ed8;">【左段】問1 (1)～(30)</div>
+                <div class="calib-row"><label>左右位置</label><input type="range" id="calibX_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>上下位置</label><input type="range" id="calibY_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">マーク横間隔</label><input type="range" id="calibPitchX_1" min="-500" max="500" value="0"></div>
+
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc; color:#047857;">【中段・上】問1 (31)～(35)</div>
+                <div class="calib-row"><label>左右位置</label><input type="range" id="calibX_2_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>上下位置</label><input type="range" id="calibY_2_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">マーク横間隔</label><input type="range" id="calibPitchX_2_1" min="-500" max="500" value="0"></div>
+
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc; color:#059669;">【中段・下】大問2 (1)～(12)</div>
+                <div class="calib-row"><label>左右位置</label><input type="range" id="calibX_2_2" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>上下位置</label><input type="range" id="calibY_2_2" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">マーク横間隔</label><input type="range" id="calibPitchX_2_2" min="-500" max="500" value="0"></div>
+
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc; color:#b45309;">【右段・上】大問2 (13)～(20)</div>
+                <div class="calib-row"><label>左右位置</label><input type="range" id="calibX_3_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>上下位置</label><input type="range" id="calibY_3_1" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">マーク横間隔</label><input type="range" id="calibPitchX_3_1" min="-500" max="500" value="0"></div>
+
+                <div style="margin-top:10px; font-weight:bold; font-size:0.85rem; border-bottom:1px dashed #ccc; color:#d97706;">【右段・下】大問3 (1)～(5)</div>
+                <div class="calib-row"><label>左右位置</label><input type="range" id="calibX_3_2" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label>上下位置</label><input type="range" id="calibY_3_2" min="-500" max="500" value="0"></div>
+                <div class="calib-row"><label style="font-weight:bold;">マーク横間隔</label><input type="range" id="calibPitchX_3_2" min="-500" max="500" value="0"></div>
+            </div>
+        </div>
+
+        <button id="processBtn" disabled>一括採点実行</button>
+        
+        <div id="exportActionArea" style="display: none; padding-top: 10px; border-top: 1px solid #e5e7eb; margin-top: 10px;">
+            <button id="exportCsvBtn" class="success">成績データをCSVで保存 (Excel用)</button>
+            <button id="exportPdfBtn" class="danger">赤ペン入り返却用PDFをダウンロード</button>
+        </div>
+
+        <div id="resultsArea" class="results-box" style="display: none;">
+            <div class="score-display">平均得点: <span id="totalScore">0</span> / 100</div>
+            <div id="detailResults" style="max-height: 250px; overflow-y: auto;"></div>
+        </div>
+    </div>
+
+    <!-- 右パネル: プレビュー -->
+    <div class="panel right-panel">
+        <h2>スキャン画像と読み取り認識枠プレビュー</h2>
+        <div class="canvas-container">
+            <canvas id="previewCanvas"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- OpenCV 起動待機 ---
+    let cvReady = false;
+    let cvCheckInterval = setInterval(() => {
+        if (typeof cv !== 'undefined' && cv.Mat) {
+            cvReady = true;
+            clearInterval(cvCheckInterval);
+            document.getElementById('loadingOverlay').style.display = 'none';
+        }
+    }, 200);
+
+    // --- 状態管理 ---
+    const state = {
+        scanQueue: [], 
+        image: null,
+        warpedImage: null, 
+        isAutoAligned: false,
+        imgData: null,
+        answerKey: [], 
+        detectedMarks: [], 
+        gradingResults: [], 
+        totalScore: 0,
+        layout: [],
+        batchResults: [], 
+        gradedPdf: null 
+    };
+
+    // DOM要素の取得
+    const els = {
+        answerKeyInput: document.getElementById('answerKeyInput'),
+        imageInput: document.getElementById('imageInput'),
+        canvas: document.getElementById('previewCanvas'),
+        ctx: document.getElementById('previewCanvas').getContext('2d', { willReadFrequently: true }),
+        processBtn: document.getElementById('processBtn'),
+        exportActionArea: document.getElementById('exportActionArea'),
+        exportCsvBtn: document.getElementById('exportCsvBtn'),
+        exportPdfBtn: document.getElementById('exportPdfBtn'),
+        calibControls: document.getElementById('calibrationControls'),
+        resultsArea: document.getElementById('resultsArea'),
+        totalScore: document.getElementById('totalScore'),
+        detailResults: document.getElementById('detailResults'),
+        
+        useAutoAlign: document.getElementById('useAutoAlign'),
+        aiStatusBadge: document.getElementById('aiStatusBadge'),
+        manualSlidersArea: document.getElementById('manualSlidersArea'),
+        threshold: document.getElementById('threshold'),
+        
+        calibW: document.getElementById('calibW'), calibH: document.getElementById('calibH'), calibPitchY: document.getElementById('calibPitchY'),
+        calibX_1: document.getElementById('calibX_1'), calibY_1: document.getElementById('calibY_1'), calibPitchX_1: document.getElementById('calibPitchX_1'),
+        calibX_2_1: document.getElementById('calibX_2_1'), calibY_2_1: document.getElementById('calibY_2_1'), calibPitchX_2_1: document.getElementById('calibPitchX_2_1'),
+        calibX_2_2: document.getElementById('calibX_2_2'), calibY_2_2: document.getElementById('calibY_2_2'), calibPitchX_2_2: document.getElementById('calibPitchX_2_2'),
+        calibX_3_1: document.getElementById('calibX_3_1'), calibY_3_1: document.getElementById('calibY_3_1'), calibPitchX_3_1: document.getElementById('calibPitchX_3_1'),
+        calibX_3_2: document.getElementById('calibX_3_2'), calibY_3_2: document.getElementById('calibY_3_2'), calibPitchX_3_2: document.getElementById('calibPitchX_3_2')
+    };
+
+    // 初期化テストデータ
+    const defaultKey = [
+        3,3,4,2,1, 2,2,2,2,1, 2,1,4,2,1, 2,4,1,4,3, 3,4,1,2,4, 2,3,1,2,2, 2,2,4,1,4,
+        4,5, 6,7, 2,4, 3,1, 7,8, 1,3, 6,1, 2,1, 9,7, 4,1, 
+        5,6, 1,6, 6,5, 2,6, 7,2, 6,1, 4,6, 3,1, 7,3, 6,1, 
+        3,4,2,1,4 
+    ];
+    els.answerKeyInput.value = defaultKey.join('\n');
+
+    function warpImageWithOpenCV(sourceImage) {
+        try {
+            let tempCanvas = document.createElement('canvas');
+            tempCanvas.width = sourceImage.width;
+            tempCanvas.height = sourceImage.height;
+            let tempCtx = tempCanvas.getContext('2d');
+            tempCtx.fillStyle = '#ffffff';
+            tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            tempCtx.drawImage(sourceImage, 0, 0);
+
+            let src = cv.imread(tempCanvas);
+            let gray = new cv.Mat();
+            cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
+
+            let binary = new cv.Mat();
+            cv.threshold(gray, binary, 0, 255, cv.THRESH_BINARY_INV | cv.THRESH_OTSU);
+
+            let contours = new cv.MatVector();
+            let hierarchy = new cv.Mat();
+            cv.findContours(binary, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+            let candidates = [];
+            let imgW = src.cols;
+            let imgH = src.rows;
+            let paperArea = imgW * imgH;
+
+            for (let i = 0; i < contours.size(); ++i) {
+                let cnt = contours.get(i);
+                let area = cv.contourArea(cnt);
+                if (area > paperArea * 0.0002 && area < paperArea * 0.005) {
+                    let rect = cv.boundingRect(cnt);
+                    let aspect = rect.width / rect.height;
+                    if (aspect > 0.6 && aspect < 1.6) {
+                        let hull = new cv.Mat();
+                        cv.convexHull(cnt, hull, false, true);
+                        let solidity = area / cv.contourArea(hull);
+                        hull.delete();
+                        if (solidity > 0.7) {
+                            let M = cv.moments(cnt, false);
+                            candidates.push({ cx: M.m10 / M.m00, cy: M.m01 / M.m00 });
+                        }
+                    }
+                }
+            }
+            contours.delete(); hierarchy.delete(); binary.delete(); gray.delete();
+
+            if (candidates.length < 4) { src.delete(); return null; }
+
+            // 重心の位置から確実に左上、右上、左下、右下を決定する
+            candidates.sort((a, b) => a.cy - b.cy);
+            let topTwo = candidates.slice(0, 2).sort((a, b) => a.cx - b.cx);
+            let bottomTwo = candidates.slice(candidates.length - 2).sort((a, b) => a.cx - b.cx);
+            let tl = topTwo[0], tr = topTwo[1], bl = bottomTwo[0], br = bottomTwo[1];
+
+            if (!tl || !tr || !bl || !br) { src.delete(); return null; }
+
+            let targetW = 2100;
+            let targetH = 2970;
+
+            let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                tl.cx, tl.cy, tr.cx, tr.cy, bl.cx, bl.cy, br.cx, br.cy
+            ]);
+
+            let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                120, 120,         
+                1980, 120,         
+                120, 2850,         
+                1980, 2850         
+            ]);
+
+            let M = cv.getPerspectiveTransform(srcTri, dstTri);
+            let dst = new cv.Mat();
+            cv.warpPerspective(src, dst, M, new cv.Size(targetW, targetH));
+
+            let outCanvas = document.createElement('canvas');
+            cv.imshow(outCanvas, dst);
+
+            src.delete(); dst.delete(); M.delete(); srcTri.delete(); dstTri.delete();
+            return outCanvas; 
+            
+        } catch (e) {
+            console.error("OpenCV Error:", e);
+            return null;
+        }
+    }
+
+    function canvasToImage(canvas) {
+        return new Promise((resolve) => {
+            let img = new Image();
+            img.onload = () => resolve(img);
+            img.src = canvas.toDataURL('image/jpeg', 0.95);
+        });
+    }
+
+    function buildLayoutTemplate(isAutoAligned) {
+        const layout = [];
+        let qIndex = 0;
+        const pageW = 210, pageH = 297;
+        
+        const getSlider = (el) => (isAutoAligned || !el) ? 0 : parseInt(el.value);
+
+        let pitchModY = 1 + (getSlider(els.calibPitchY) / 2000);
+        
+        const pitchModX = {
+            '1': 1 + (getSlider(els.calibPitchX_1) / 2000),
+            '2-1': 1 + (getSlider(els.calibPitchX_2_1) / 2000),
+            '2-2': 1 + (getSlider(els.calibPitchX_2_2) / 2000),
+            '3-1': 1 + (getSlider(els.calibPitchX_3_1) / 2000),
+            '3-2': 1 + (getSlider(els.calibPitchX_3_2) / 2000)
+        };
+
+        const boxW = 5.4 / pageW;
+        const boxH = (7.8 * pitchModY) / pageH; 
+        const yPitch = (7.8 * pitchModY) / pageH;
+        
+        // ★修正: さらに1.35mm上に移動し、大問間のスペースを 10.0mm に設定
+        const ySpacer = (10.0 * pitchModY) / pageH; 
+
+        const xPitchFn = (block) => (5.4 * pitchModX[block]) / pageW;
+        const boxWFn = (block) => boxW * pitchModX[block];
+        
+        // 前回の微調整を適用したX座標
+        const col1X = 28.15 / pageW;
+        const col2X = 77.2 / pageW;
+        const col3X = 153.25 / pageW;
+        
+        const y0 = 45.5 / pageH; 
+        
+        // 【1】左段 問1(1) ~ (30)
+        let currentY = y0;
+        for (let i = 0; i < 30; i++) {
+            layout.push(createQuestionDef(qIndex++, 1, 1, '1', col1X, currentY, 4, boxWFn('1'), boxH, xPitchFn('1')));
+            currentY += yPitch;
+        }
+
+        // 【2-1】中段・上 問1(31) ~ (35)
+        currentY = y0;
+        for (let i = 0; i < 5; i++) {
+            layout.push(createQuestionDef(qIndex++, 1, 2, '2-1', col2X, currentY, 4, boxWFn('2-1'), boxH, xPitchFn('2-1')));
+            currentY += yPitch;
+        }
+
+        currentY += ySpacer; 
+        // 【2-2】中段・下 大問2(1) ~ (12)
+        for (let i = 0; i < 12; i++) {
+            layout.push(createDoubleRowDef(qIndex++, 2, 2, '2-2', col2X, currentY, 9, boxWFn('2-2'), boxH, xPitchFn('2-2'), yPitch));
+            currentY += yPitch * 2;
+        }
+
+        // 【3-1】右段・上 大問2(13) ~ (20)
+        currentY = y0;
+        for (let i = 0; i < 8; i++) {
+            layout.push(createDoubleRowDef(qIndex++, 2, 3, '3-1', col3X, currentY, 9, boxWFn('3-1'), boxH, xPitchFn('3-1'), yPitch));
+            currentY += yPitch * 2;
+        }
+
+        currentY += ySpacer;
+        // 【3-2】右段・下 大問3(1) ~ (5)
+        for (let i = 0; i < 5; i++) {
+            layout.push(createQuestionDef(qIndex++, 3, 3, '3-2', col3X, currentY, 4, boxWFn('3-2'), boxH, xPitchFn('3-2')));
+            currentY += yPitch;
+        }
+
+        return layout;
+    }
+
+    function createQuestionDef(id, part, col, block, startX, startY, choices, w, h, pitch) {
+        const bubbles = [];
+        for (let i = 0; i < choices; i++) {
+            bubbles.push({ val: i + 1, x: startX + (i * pitch), y: startY, w: w, h: h });
+        }
+        return { id, part, col, block, type: 'single', bubbles };
+    }
+
+    function createDoubleRowDef(id, part, col, block, startX, startY, choices, w, h, xPitch, yPitch) {
+        const bubblesRow1 = [], bubblesRow2 = [];
+        for (let i = 0; i < choices; i++) {
+            bubblesRow1.push({ val: i + 1, x: startX + (i * xPitch), y: startY, w: w, h: h });
+            bubblesRow2.push({ val: i + 1, x: startX + (i * xPitch), y: startY + yPitch, w: w, h: h });
+        }
+        return { id, part, col, block, type: 'double', bubblesRow1, bubblesRow2 };
+    }
+
+    function loadFileAsImage(file) {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function renderPdfPageToImage(pdfDoc, pageNum) {
+        const page = await pdfDoc.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 2.0 }); 
+        const tempCanvas = document.createElement('canvas');
+        const tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
+        tempCanvas.width = viewport.width; tempCanvas.height = viewport.height;
+        tempCtx.fillStyle = '#ffffff';
+        tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+        
+        await page.render({ canvasContext: tempCtx, viewport: viewport }).promise;
+        return canvasToImage(tempCanvas);
+    }
+
+    els.imageInput.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+
+        state.scanQueue = [];
+        state.batchResults = [];
+        els.processBtn.disabled = true;
+        els.processBtn.textContent = "読み込み中...";
+        els.exportActionArea.style.display = 'none';
+
+        try {
+            if (files[0].type === 'application/pdf') {
+                if (!window.pdfjsLib) {
+                    alert("PDFモジュールが読み込めません。");
+                    els.processBtn.textContent = "一括採点実行";
+                    return;
+                }
+                const file = files[0];
+                const arrayBuffer = await file.arrayBuffer();
+                const pdfDoc = await pdfjsLib.getDocument(new Uint8Array(arrayBuffer)).promise;
+                
+                const firstImg = await renderPdfPageToImage(pdfDoc, 1);
+                state.image = firstImg;
+                
+                const baseName = file.name.replace(/\.[^/.]+$/, "");
+                for(let i = 1; i <= pdfDoc.numPages; i++) {
+                    state.scanQueue.push({ type: 'pdf_page', pdfDoc: pdfDoc, pageNum: i, id: `${baseName}_${i}ページ目` });
+                }
+            } else {
+                const validFiles = files.filter(f => f.type.startsWith('image/'));
+                if (validFiles.length === 0) return;
+                
+                const firstImg = await loadFileAsImage(validFiles[0]);
+                state.image = firstImg;
+                
+                for(let f of validFiles) {
+                   state.scanQueue.push({ type: 'image', file: f, id: f.name.replace(/\.[^/.]+$/, "") });
+                }
+            }
+
+            await applyAiAndRenderPreview();
+            
+            els.processBtn.disabled = false;
+            els.processBtn.textContent = state.scanQueue.length > 1 ? `全員分を一括採点する (${state.scanQueue.length}枚)` : "採点実行";
+            els.calibControls.style.display = 'block';
+
+        } catch (error) {
+            console.error(error);
+            alert("読み込みエラーが発生しました。");
+            els.processBtn.textContent = "一括採点実行";
+        }
+    });
+
+    async function applyAiAndRenderPreview() {
+        if (!state.image) return;
+
+        els.aiStatusBadge.style.display = 'inline-block';
+        els.aiStatusBadge.style.backgroundColor = '#e5e7eb';
+        els.aiStatusBadge.style.color = '#374151';
+        els.aiStatusBadge.textContent = 'AI判定中...';
+        
+        state.isAutoAligned = false;
+        state.warpedImage = state.image; 
+
+        if (els.useAutoAlign.checked && cvReady) {
+            let warpedCanvas = warpImageWithOpenCV(state.image);
+            if (warpedCanvas) {
+                state.warpedImage = await canvasToImage(warpedCanvas);
+                state.isAutoAligned = true;
+                
+                els.aiStatusBadge.style.backgroundColor = '#d1fae5';
+                els.aiStatusBadge.style.color = '#065f46';
+                els.aiStatusBadge.textContent = '✅ AI自動補正成功！スライダー調整不要です';
+                els.manualSlidersArea.style.opacity = '0.3';
+                els.manualSlidersArea.style.pointerEvents = 'none';
+            } else {
+                els.aiStatusBadge.style.backgroundColor = '#fee2e2';
+                els.aiStatusBadge.style.color = '#b91c1c';
+                els.aiStatusBadge.textContent = '❌ AI補正失敗。四隅が見つかりません。下の手動スライダーで合わせてください。';
+                els.manualSlidersArea.style.opacity = '1.0';
+                els.manualSlidersArea.style.pointerEvents = 'auto';
+            }
+        } else {
+            els.aiStatusBadge.style.display = 'none';
+            els.manualSlidersArea.style.opacity = '1.0';
+            els.manualSlidersArea.style.pointerEvents = 'auto';
+        }
+
+        els.canvas.width = state.warpedImage.width;
+        els.canvas.height = state.warpedImage.height;
+        updateCanvas();
+    }
+
+    els.useAutoAlign.addEventListener('change', applyAiAndRenderPreview);
+
+    const calibInputs = [
+        els.threshold, els.calibW, els.calibH, els.calibPitchY,
+        els.calibX_1, els.calibY_1, els.calibPitchX_1,
+        els.calibX_2_1, els.calibY_2_1, els.calibPitchX_2_1,
+        els.calibX_2_2, els.calibY_2_2, els.calibPitchX_2_2,
+        els.calibX_3_1, els.calibY_3_1, els.calibPitchX_3_1,
+        els.calibX_3_2, els.calibY_3_2, els.calibPitchX_3_2
+    ];
+    calibInputs.forEach(input => {
+        if (input) input.addEventListener('input', updateCanvas);
+    });
+
+    // 各ブロックのオフセットを取得する関数
+    function getOffsets(w, h, isAutoAligned) {
+        const getVal = (el) => (isAutoAligned || !el) ? 0 : (parseInt(el.value) / 1000);
+        return {
+            scaleW: 1 + getVal(els.calibW),
+            scaleH: 1 + getVal(els.calibH),
+            offX: {
+                '1': getVal(els.calibX_1) * w, '2-1': getVal(els.calibX_2_1) * w, '2-2': getVal(els.calibX_2_2) * w,
+                '3-1': getVal(els.calibX_3_1) * w, '3-2': getVal(els.calibX_3_2) * w
+            },
+            offY: {
+                '1': getVal(els.calibY_1) * h, '2-1': getVal(els.calibY_2_1) * h, '2-2': getVal(els.calibY_2_2) * h,
+                '3-1': getVal(els.calibY_3_1) * h, '3-2': getVal(els.calibY_3_2) * h
+            }
+        };
+    }
+
+    function updateCanvas() {
+        if (!state.warpedImage) return;
+        
+        const w = els.canvas.width;
+        const h = els.canvas.height;
+        state.layout = buildLayoutTemplate(state.isAutoAligned);
+        
+        const ctx = els.ctx;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(state.warpedImage, 0, 0, w, h);
+        
+        state.imgData = ctx.getImageData(0, 0, w, h);
+        const offsets = getOffsets(w, h, state.isAutoAligned);
+
+        ctx.lineWidth = 1.0;
+
+        // プレビューには文字を描画せず、赤枠と黄色エリアのみ描画する
+        state.layout.forEach(q => {
+            if (q.block === '1') ctx.strokeStyle = 'rgba(29, 78, 216, 0.4)';      
+            else if (q.block.startsWith('2')) ctx.strokeStyle = 'rgba(4, 120, 87, 0.4)';  
+            else if (q.block.startsWith('3')) ctx.strokeStyle = 'rgba(180, 83, 9, 0.4)';  
+
+            const cx = offsets.offX[q.block]; 
+            const cy = offsets.offY[q.block]; 
+
+            if (q.type === 'single') {
+                q.bubbles.forEach(b => drawBubbleBox(ctx, b, w, h, cx, cy, offsets.scaleW, offsets.scaleH));
+            } else if (q.type === 'double') {
+                q.bubblesRow1.forEach(b => drawBubbleBox(ctx, b, w, h, cx, cy, offsets.scaleW, offsets.scaleH));
+                q.bubblesRow2.forEach(b => drawBubbleBox(ctx, b, w, h, cx, cy, offsets.scaleW, offsets.scaleH));
+            }
+        });
+    }
+
+    function drawBubbleBox(ctx, b, imgW, imgH, offX, offY, scaleW, scaleH) {
+        const bx = (b.x * imgW * scaleW) + offX;
+        const by = (b.y * imgH * scaleH) + offY;
+        const bw = (b.w * imgW * scaleW);
+        const bh = (b.h * imgH * scaleH);
+        
+        ctx.strokeRect(bx, by, bw, bh);
+
+        const padX = bw * 0.25;
+        const padY = bh * 0.25;
+        
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.4)'; 
+        ctx.fillRect(bx + padX, by + padY, bw - (padX * 2), bh - (padY * 2));
+    }
+
+    function parseAnswerKey() {
+        const text = els.answerKeyInput.value.trim();
+        const lines = text.split('\n').map(l => l.trim()).filter(l => l !== '');
+        const key = [];
+        
+        if(lines.length !== 80) {
+            alert(`正答データの行数が一致しません。80行必要ですが、${lines.length}行読み込まれました。`);
+            return null;
+        }
+
+        for (let i = 0; i < 35; i++) key.push({ val: parseInt(lines[i]) || null });
+        for (let i = 35; i < 75; i += 2) key.push({ val1: parseInt(lines[i]) || null, val2: parseInt(lines[i+1]) || null });
+        for (let i = 75; i < 80; i++) key.push({ val: parseInt(lines[i]) || null });
+
+        return key;
+    }
+
+    function drawRedPenGrading(result) {
+        state.layout = buildLayoutTemplate(state.isAutoAligned); 
+
+        const ctx = els.ctx;
+        const w = els.canvas.width;
+        const h = els.canvas.height;
+        const offsets = getOffsets(w, h, state.isAutoAligned);
+        const baseFontSize = Math.max(20, Math.floor(w * 0.015)); 
+
+        state.layout.forEach((q, idx) => {
+            const detail = result.details[idx];
+            if (!detail) return;
+
+            const cx = offsets.offX[q.block];
+            const cy = offsets.offY[q.block];
+            
+            const firstBubble = q.type === 'single' ? q.bubbles[0] : q.bubblesRow1[0];
+            const bx = (firstBubble.x * w * offsets.scaleW) + cx;
+            const by = (firstBubble.y * h * offsets.scaleH) + cy;
+            
+            const drawX = bx - (w * 0.02);
+            const drawY = by + (h * 0.005); 
+
+            ctx.lineWidth = Math.max(3, Math.floor(w * 0.003));
+            ctx.font = `bold ${baseFontSize}px sans-serif`;
+
+            if (detail.isCorrect) {
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, w * 0.008, 0, Math.PI * 2);
+                ctx.strokeStyle = "rgba(239, 68, 68, 0.85)"; 
+                ctx.stroke();
+            } else {
+                const size = w * 0.007;
+                ctx.beginPath();
+                ctx.moveTo(drawX - size, drawY - size);
+                ctx.lineTo(drawX + size, drawY + size);
+                ctx.moveTo(drawX + size, drawY - size);
+                ctx.lineTo(drawX - size, drawY + size);
+                ctx.strokeStyle = "rgba(59, 130, 246, 0.85)"; 
+                ctx.stroke();
+
+                ctx.fillStyle = "rgba(239, 68, 68, 0.9)";
+                ctx.textAlign = "right";
+                ctx.fillText(detail.key, drawX - size - 5, drawY + size);
+            }
+        });
+
+        // 🌟 ここから「かっこいい点数表示」の実装
+        ctx.save();
+        
+        // 1. ドロップシャドウを追加して立体感と高級感を出す
+        ctx.shadowColor = "rgba(0, 0, 0, 0.4)";
+        ctx.shadowBlur = Math.max(3, Math.floor(w * 0.005));
+        ctx.shadowOffsetX = Math.max(2, Math.floor(w * 0.002));
+        ctx.shadowOffsetY = Math.max(2, Math.floor(w * 0.002));
+
+        // 2. 赤色のグラデーションを作成
+        const scoreY = h * 0.12;
+        const scoreFontSize = Math.floor(w * 0.08);
+        const grad = ctx.createLinearGradient(0, scoreY - scoreFontSize, 0, scoreY);
+        grad.addColorStop(0, "#f87171"); // 上部は少し明るい赤
+        grad.addColorStop(0.5, "#ef4444"); // 中間はメインの赤
+        grad.addColorStop(1, "#991b1b");   // 下部は暗めの赤
+
+        ctx.fillStyle = grad;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "alphabetic";
+
+        const scoreText = result.totalScore.toString();
+        
+        // 3. 「点」の文字を少し小さくし、明朝体・斜体にする
+        const unitFontSize = Math.floor(scoreFontSize * 0.5);
+        ctx.font = `bold italic ${unitFontSize}px "Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", serif`;
+        ctx.fillText("点", w * 0.95, scoreY);
+        const unitWidth = ctx.measureText("点").width;
+        
+        // 4. 数字部分を大きくし、かっこいい英字フォント（Georgia等）にする
+        ctx.font = `bold italic ${scoreFontSize}px "Georgia", "Times New Roman", serif`;
+        const scoreMargin = w * 0.01; // 数字と「点」の隙間
+        ctx.fillText(scoreText, w * 0.95 - unitWidth - scoreMargin, scoreY);
+        
+        // 数字部分の幅を測定
+        const scoreWidth = ctx.measureText(scoreText).width;
+        const totalWidth = scoreWidth + unitWidth + scoreMargin;
+
+        // 5. 赤ペンの「二重下線」を引く（先生の気合を表現）
+        const lineStartX = w * 0.95 - totalWidth - (w * 0.01);
+        const lineEndX = w * 0.95 + (w * 0.005);
+        const lineY1 = scoreY + (h * 0.008);
+        const lineY2 = scoreY + (h * 0.015);
+
+        // 下線の描画
+        ctx.beginPath();
+        ctx.moveTo(lineStartX, lineY1);
+        ctx.lineTo(lineEndX, lineY1);
+        ctx.lineWidth = Math.max(4, Math.floor(w * 0.004));
+        ctx.strokeStyle = "rgba(220, 38, 38, 0.95)";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(lineStartX + (w * 0.01), lineY2);
+        ctx.lineTo(lineEndX + (w * 0.01), lineY2);
+        ctx.lineWidth = Math.max(1, Math.floor(w * 0.0015));
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    els.processBtn.addEventListener('click', async () => {
+        const key = parseAnswerKey();
+        if (!key) return;
+        state.answerKey = key;
+
+        els.processBtn.disabled = true;
+        els.exportActionArea.style.display = 'none';
+        state.batchResults = [];
+        
+        els.resultsArea.style.display = 'block';
+        els.detailResults.innerHTML = '<div style="text-align:center; padding:30px; font-size: 1.2rem; font-weight:bold; color: #4F46E5;">採点中...そのままお待ちください</div>';
+
+        const { jsPDF } = window.jspdf;
+        const outPdf = new jsPDF('p', 'mm', 'a4');
+
+        for (let i = 0; i < state.scanQueue.length; i++) {
+            const task = state.scanQueue[i];
+            els.processBtn.textContent = `処理中... ${i + 1} / ${state.scanQueue.length} 枚目`;
+            
+            let img;
+            if (task.type === 'pdf_page') {
+                img = await renderPdfPageToImage(task.pdfDoc, task.pageNum);
+            } else {
+                img = await loadFileAsImage(task.file);
+            }
+            state.image = img;
+            
+            state.isAutoAligned = false;
+            state.warpedImage = img;
+            if (els.useAutoAlign.checked && cvReady) {
+                let warpedCanvas = warpImageWithOpenCV(img);
+                if (warpedCanvas) {
+                    state.warpedImage = await canvasToImage(warpedCanvas);
+                    state.isAutoAligned = true;
+                }
+            }
+            
+            els.canvas.width = state.warpedImage.width;
+            els.canvas.height = state.warpedImage.height;
+            
+            updateCanvas();
+            await new Promise(r => setTimeout(r, 20)); 
+            
+            detectAllMarks();
+            const result = gradeTest(); 
+            
+            const ctx = els.ctx;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, els.canvas.width, els.canvas.height);
+            ctx.drawImage(state.warpedImage, 0, 0, els.canvas.width, els.canvas.height);
+
+            drawRedPenGrading(result);
+
+            if (i > 0) outPdf.addPage();
+            const jpegData = els.canvas.toDataURL('image/jpeg', 0.85); 
+            outPdf.addImage(jpegData, 'JPEG', 0, 0, 210, 297);
+            
+            state.batchResults.push({
+                studentId: task.id,
+                totalScore: result.totalScore,
+                detectCount: result.detectCount,
+                isAutoAligned: state.isAutoAligned,
+                details: [...result.details]
+            });
+        }
+        
+        state.gradedPdf = outPdf;
+
+        els.processBtn.textContent = state.scanQueue.length > 1 ? `全員分を一括採点する (${state.scanQueue.length}枚)` : "採点実行";
+        els.processBtn.disabled = false;
+        els.exportActionArea.style.display = 'block';
+        
+        if (state.scanQueue.length > 0) {
+            let firstTask = state.scanQueue[0];
+            if (firstTask.type === 'pdf_page') state.image = await renderPdfPageToImage(firstTask.pdfDoc, firstTask.pageNum);
+            else state.image = await loadFileAsImage(firstTask.file);
+            await applyAiAndRenderPreview();
+        }
+        
+        renderBatchResults();
+        
+        alert(`一括採点が完了しました！\n「赤ペン入り返却用PDFをダウンロード」ボタンから保存してください。`);
+    });
+
+    function getMarkScore(b, imgW, imgH, offX, offY, scaleW, scaleH, threshold) {
+        const bx = Math.floor((b.x * imgW * scaleW) + offX);
+        const by = Math.floor((b.y * imgH * scaleH) + offY);
+        const bw = Math.floor(b.w * imgW * scaleW);
+        const bh = Math.floor(b.h * imgH * scaleH);
+        
+        const cx = Math.floor(bx + bw / 2);
+        const cy = Math.floor(by + bh / 2);
+        
+        const markAreaW = Math.max(1, Math.floor((1.5 / 210) * imgW * scaleW));
+        const markAreaH = Math.max(1, Math.floor((2.5 / 297) * imgH * scaleH));
+        
+        const sampX = cx - Math.floor(markAreaW / 2);
+        const sampY = cy - Math.floor(markAreaH / 2);
+        
+        if (sampX < 0 || sampY < 0 || sampX + markAreaW > imgW || sampY + markAreaH > imgH) return 0;
+
+        const data = state.imgData.data;
+        let blackCount = 0;
+        let totalCount = 0;
+
+        for (let y = sampY; y < sampY + markAreaH; y++) {
+            for (let x = sampX; x < sampX + markAreaW; x++) {
+                const i = (y * imgW + x) * 4;
+                let brightness = (data[i+3] === 0) ? 255 : (data[i] + data[i+1] + data[i+2]) / 3;
+                
+                if (brightness < threshold) {
+                    blackCount++;
+                }
+                totalCount++;
+            }
+        }
+        
+        return totalCount > 0 ? (blackCount / totalCount) * 100 : 0;
+    }
+
+    function detectAllMarks() {
+        state.detectedMarks = [];
+        const w = els.canvas.width, h = els.canvas.height;
+        state.layout = buildLayoutTemplate(state.isAutoAligned); 
+        
+        const threshold = parseInt(els.threshold.value); 
+        const offsets = getOffsets(w, h, state.isAutoAligned);
+        const MIN_SCORE = 15;
+
+        state.layout.forEach(q => {
+            const cx = offsets.offX[q.block]; 
+            const cy = offsets.offY[q.block]; 
+
+            if (q.type === 'single') {
+                let markedVal = null, maxScore = MIN_SCORE;
+                q.bubbles.forEach(b => {
+                    const score = getMarkScore(b, w, h, cx, cy, offsets.scaleW, offsets.scaleH, threshold);
+                    if (score > maxScore) { maxScore = score; markedVal = b.val; }
+                });
+                state.detectedMarks.push({ id: q.id, type: 'single', val: markedVal });
+                
+            } else if (q.type === 'double') {
+                let markedVal1 = null, maxScore1 = MIN_SCORE;
+                let markedVal2 = null, maxScore2 = MIN_SCORE;
+                q.bubblesRow1.forEach(b => {
+                    const score = getMarkScore(b, w, h, cx, cy, offsets.scaleW, offsets.scaleH, threshold);
+                    if (score > maxScore1) { maxScore1 = score; markedVal1 = b.val; }
+                });
+                q.bubblesRow2.forEach(b => {
+                    const score = getMarkScore(b, w, h, cx, cy, offsets.scaleW, offsets.scaleH, threshold);
+                    if (score > maxScore2) { maxScore2 = score; markedVal2 = b.val; }
+                });
+                state.detectedMarks.push({ id: q.id, type: 'double', val1: markedVal1, val2: markedVal2 });
+            }
+        });
+    }
+
+    function gradeTest() {
+        state.gradingResults = [];
+        state.totalScore = 0;
+        let detectCount = 0; 
+
+        for (let i = 0; i < 60; i++) {
+            const studentMark = state.detectedMarks[i];
+            const correctKey = state.answerKey[i];
+            let isCorrect = false, score = 0;
+            let studentText = "", keyText = "";
+
+            if (!studentMark || !correctKey) continue; 
+
+            if (studentMark.type === 'single') {
+                if (studentMark.val) detectCount++;
+                studentText = studentMark.val ? studentMark.val.toString() : "無答";
+                keyText = correctKey.val.toString();
+                if (studentMark.val === correctKey.val) { isCorrect = true; score = 1; }
+            } else if (studentMark.type === 'double') {
+                if (studentMark.val1 || studentMark.val2) detectCount++;
+                const s1 = studentMark.val1 || "無", s2 = studentMark.val2 || "無";
+                studentText = `${s1}, ${s2}`;
+                keyText = `${correctKey.val1}, ${correctKey.val2}`;
+                
+                if (studentMark.val1 === correctKey.val1 && studentMark.val2 === correctKey.val2) {
+                    isCorrect = true; score = 3;
+                }
+            }
+
+            state.totalScore += score;
+            
+            let label = "";
+            if (i < 35) label = `1(${i+1})`;
+            else if (i < 55) label = `2(${i-35+1})`;
+            else label = `3(${i-55+1})`;
+
+            state.gradingResults.push({
+                qNum: i + 1, label: label, student: studentText, key: keyText, isCorrect: isCorrect, score: score
+            });
+        }
+
+        return {
+            totalScore: state.totalScore,
+            detectCount: detectCount,
+            details: state.gradingResults
+        };
+    }
+
+    function renderBatchResults() {
+        els.resultsArea.style.display = 'block';
+        
+        const avgScore = state.batchResults.length > 0 
+            ? (state.batchResults.reduce((sum, r) => sum + r.totalScore, 0) / state.batchResults.length).toFixed(1)
+            : 0;
+            
+        els.totalScore.textContent = avgScore;
+
+        let tableHtml = `
+            <table class="result-table">
+                <thead>
+                    <tr>
+                        <th style="width: 40px;">No.</th>
+                        <th>学生名 (PDFページ)</th>
+                        <th style="width: 60px;">合計点</th>
+                    </tr>
+                </thead>
+                <tbody>
+        `;
+
+        state.batchResults.forEach((r, idx) => {
+            const isError = r.detectCount === 0;
+            const rowClass = isError ? 'class="error-row"' : '';
+            
+            let badge = '';
+            if (r.isAutoAligned) {
+                badge = '<span style="font-size:0.7rem; background:#d1fae5; color:#065f46; padding:2px 4px; border-radius:4px; margin-left:5px;">AI補正</span>';
+            } else {
+                badge = '<span style="font-size:0.7rem; background:#fef3c7; color:#b45309; padding:2px 4px; border-radius:4px; margin-left:5px;">手動</span>';
+            }
+            if (isError) {
+                badge += '<br><span style="font-size:0.75rem; color:#ef4444;">⚠️白紙・無回答</span>';
+            }
+
+            tableHtml += `
+                <tr ${rowClass}>
+                    <td>${idx + 1}</td>
+                    <td style="text-align:left; padding-left:10px; word-break: break-all;">
+                        ${r.studentId} ${badge}
+                    </td>
+                    <td style="font-size: 1.1rem; font-weight:bold;">${r.totalScore}</td>
+                </tr>
+            `;
+        });
+
+        tableHtml += `</tbody></table>`;
+        els.detailResults.innerHTML = tableHtml;
+    }
+
+    els.exportCsvBtn.addEventListener('click', () => {
+        if (state.batchResults.length === 0) return;
+
+        const dateStr = new Date().toLocaleString('ja-JP').replace(/[, \/:]/g, '');
+        const filename = `クラス一括採点結果_${dateStr}.csv`;
+
+        let csvContent = "学生ID/ページ,合計点";
+        state.batchResults[0].details.forEach(detail => {
+            csvContent += `,${detail.label}`;
+        });
+        csvContent += "\n";
+
+        state.batchResults.forEach(student => {
+            csvContent += `"${student.studentId}",${student.totalScore}`;
+            student.details.forEach(r => {
+                csvContent += `,${r.isCorrect ? '〇' : '×'}`; 
+            });
+            csvContent += "\n";
+        });
+
+        const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
+        const blob = new Blob([bom, csvContent], { type: "text/csv;charset=utf-8;" });
+        const link = document.createElement("input");
+        link.type = "button"; link.style.display = "none";
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click();
+        
+        setTimeout(() => { document.body.removeChild(a); window.URL.revokeObjectURL(url); }, 0);
+    });
+
+    els.exportPdfBtn.addEventListener('click', () => {
+        if (!state.gradedPdf) return;
+        const dateStr = new Date().toLocaleString('ja-JP').replace(/[, \/:]/g, '');
+        const filename = `採点済み返却用_${dateStr}.pdf`;
+        state.gradedPdf.save(filename);
+    });
+
+</script>
+</body>
+</html>
